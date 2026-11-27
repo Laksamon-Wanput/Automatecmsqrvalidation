@@ -1,0 +1,25 @@
+{
+  "_note": "Names must match the UAT CMS exactly. Test plan values that do not exist on UAT were swapped: 'Shuttle Bus Records' -> 'Shuttle bus records', 'UAT - OneBangkok' -> 'UAT - One Bangkok', 'P5 Canteen' (not on UAT) -> 'Mtel'.",
+  "_searchEmail": "Test plan uses qa@mtel.co.th, which does not exist on UAT. Leave searchEmail empty to search the first email in the list, or set an account that exists.",
+  "searchEmail": "",
+  "noMatchKeyword": "XXX",
+  "filter": {
+    "role": "Admin",
+    "status": "Active",
+    "moduleAccess": "Shuttle bus records",
+    "routeAccess": "UAT - One Bangkok",
+    "qrValidatorLocation": "Mtel"
+  },
+  "routes": ["UAT - One Bangkok"],
+  "routesAlt": ["Conx"],
+  "locations": ["Automate test", "UAT-Test"],
+  "locationsAlt": ["Jurassic World"],
+  "dateRange": { "startOffsetDays": 1, "endOffsetDays": 7 },
+  "messages": {
+    "noResults": "No results found.",
+    "noResultsHint": "Try using a different keyword or adjusting the filter values.",
+    "userAdded": "User added. An invitation has been sent.",
+    "changesSaved": "Changes saved successfully.",
+    "userDeleted": "User has been deleted."
+  }
+}

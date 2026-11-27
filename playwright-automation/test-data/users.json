@@ -1,0 +1,3 @@
+{
+  "invalid": { "username": "invalid@example.com", "password": "wrong-password" }
+}
