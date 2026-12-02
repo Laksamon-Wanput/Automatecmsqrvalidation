@@ -10,10 +10,12 @@
     "test:debug": "playwright test --debug",
     "test:chromium": "playwright test --project=chromium",
     "report": "playwright show-report",
-    "codegen": "playwright codegen"
+    "codegen": "playwright codegen",
+    "test:scripts": "node --test scripts/lib/testplanit-sync.test.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@testplanit/playwright-reporter": "^1.1.3",
     "@types/node": "^26.6.11",
     "dotenv": "^18.0.10",
     "typescript": "^7.0.2"
