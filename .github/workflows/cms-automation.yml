@@ -1,0 +1,126 @@
+name: CMS automation -> TestPlanIt
+
+# Triggers (any of them starts the tests; results always go to TestPlanIt):
+#  1. TestPlanIt: "Test all" / "Test selected" on an automation test run calls workflow_dispatch
+#     with testplanit_run_id, case_ids and run_name (TestPlanIt automation contract, ADR-0005).
+#  2. Manual: GitHub -> Actions -> "Run workflow".
+#  3. Schedule: uncomment below. NOTE these tests create real CMS users and trigger invite emails on UAT.
+on:
+  workflow_dispatch:
+    inputs:
+      testplanit_run_id:
+        description: "TestPlanIt run to report results to. Empty = the reporter creates a new run."
+        required: false
+        default: ""
+      case_ids:
+        description: 'TestPlanIt repository case IDs to run, comma separated (e.g. "1027,1030"). Empty = the cases in testplanit_run_id, or the whole suite.'
+        required: false
+        default: ""
+      run_name:
+        description: "Name of the TestPlanIt run (shown in the log; names a new run). Empty = automatic."
+        required: false
+        default: ""
+      grep:
+        description: 'Manual only: run tests whose title matches (e.g. "\[1030\]|\[1077\]"). Overrides case_ids.'
+        required: false
+        default: ""
+  # schedule:
+  #   - cron: '0 18 * * 1-5'   # 01:00 Asia/Bangkok, Mon-Fri
+
+# One run at a time: the tests create and delete real users on the same UAT CMS.
+concurrency:
+  group: cms-uat-automation
+  cancel-in-progress: false
+
+jobs:
+  test:
+    # Self-hosted runner inside the network: GitHub-hosted runners cannot reach the UAT CMS.
+    runs-on: [self-hosted, macos-uat]
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: playwright-automation
+    env:
+      CI: "true"
+      TEST_GREP: ${{ inputs.grep }}
+      CASE_IDS: ${{ inputs.case_ids }}
+      # TestPlanIt: empty URL / project id fall back to the defaults in playwright.config.ts.
+      TESTPLANIT_API_TOKEN: ${{ secrets.TESTPLANIT_TOKEN }}
+      TESTPLANIT_URL: ${{ vars.TESTPLANIT_URL }}
+      TESTPLANIT_PROJECT_ID: ${{ vars.TESTPLANIT_PROJECT_ID }}
+      TESTPLANIT_RUN_ID: ${{ inputs.testplanit_run_id }}
+      TESTPLANIT_RUN_NAME: "${{ inputs.run_name || format('CMS UAT automation - {0} #{1}', github.ref_name, github.run_number) }}"
+      # Application under test
+      BASE_URL: ${{ secrets.BASE_URL }}
+      CMS_USERNAME: ${{ secrets.CMS_USERNAME }}
+      CMS_PASSWORD: ${{ secrets.CMS_PASSWORD }}
+      PB_URL: ${{ secrets.PB_URL }}
+      PB_ADMIN_EMAIL: ${{ secrets.PB_ADMIN_EMAIL }}
+      PB_ADMIN_PASSWORD: ${{ secrets.PB_ADMIN_PASSWORD }}
+      USER_MANAGEMENT_PATH: dashboard/user-management
+      NEW_USER_EMAIL_DOMAIN: example.com
+      PORTAL_OTP: "000000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          # No npm cache: on the self-hosted runner the cache restore timed out (10 min), npm ci takes ~1s.
+      - run: npm ci
+      - run: npx playwright install chromium
+      # Which cases to run: case_ids first (what the user picked in TestPlanIt); without it, the cases
+      # of testplanit_run_id (a run started by hand on GitHub). An explicit grep skips this step.
+      - name: Resolve cases
+        if: env.TEST_GREP == '' && (env.CASE_IDS != '' || env.TESTPLANIT_RUN_ID != '')
+        run: |
+          echo "### TestPlanIt run ${TESTPLANIT_RUN_ID:-(new)}: $TESTPLANIT_RUN_NAME" >> "$GITHUB_STEP_SUMMARY"
+          ids=$(echo "$CASE_IDS" | tr -c '0-9\n' '\n' | grep -E '^[0-9]+$' | sort -u || true)
+          if [ -z "$ids" ]; then
+            base="${TESTPLANIT_URL:-https://testplanit.mtel.cloud}"
+            # Fallback for runs started on GitHub without case_ids: read the run's live cases.
+            query="{\"where\":{\"testRunId\":$TESTPLANIT_RUN_ID,\"isDeleted\":false},\"select\":{\"repositoryCaseId\":true}}"
+            cases=$(curl -sSfG -H "Authorization: Bearer $TESTPLANIT_API_TOKEN" --data-urlencode "q=$query" "$base/api/model/testRunCases/findMany")
+            ids=$(echo "$cases" | jq -r '(if type == "object" then .data else . end)[] | .repositoryCaseId' | sort -u)
+            echo "Cases from run $TESTPLANIT_RUN_ID (no case_ids given)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -z "$ids" ]; then
+            echo "::error::No cases to run; refusing to run the whole suite"
+            exit 1
+          fi
+
+          # Cases without an automated test stay Untested in TestPlanIt; list them in the summary.
+          # comm needs lexically sorted input, hence sort -u (not -n).
+          available=$(npx playwright test --list 2>/dev/null | grep -oE '\[[0-9]+\]' | tr -d '[]' | sort -u || true)
+          missing=$(comm -23 <(echo "$ids") <(echo "$available"))
+          found=$(comm -12 <(echo "$ids") <(echo "$available"))
+          if [ -n "$missing" ]; then
+            echo "::warning::No automated test for case(s): $(echo $missing | tr ' ' ',')"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "**No automated test** (stays Untested): $(echo $missing | sed 's/ /, /g')" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -z "$found" ]; then
+            echo "::error::None of the requested cases has an automated test"
+            exit 1
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Running:** $(echo $found | sed 's/ /, /g')" >> "$GITHUB_STEP_SUMMARY"
+          grep=$(echo "$found" | sed 's/.*/\\[&\\]/' | paste -sd '|' -)
+          echo "TEST_GREP=$grep" >> "$GITHUB_ENV"
+      - name: Run tests
+        run: |
+          if [ -n "$TEST_GREP" ]; then
+            # keep the setup test so the login session is created
+            npx playwright test --grep "($TEST_GREP)|login as super admin"
+          else
+            npx playwright test
+          fi
+      # The reporter only writes JUnit results; this records each case's result in the run itself.
+      - name: Report results to TestPlanIt run
+        if: always() && env.TESTPLANIT_RUN_ID != '' && hashFiles('playwright-automation/test-results/results.json') != ''
+        run: node scripts/sync-testplanit-status.mjs test-results/results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-automation/playwright-report
+          if-no-files-found: ignore
