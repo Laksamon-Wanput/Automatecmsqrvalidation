@@ -34,8 +34,7 @@ concurrency:
 
 jobs:
   test:
-    # Self-hosted runner inside the network: GitHub-hosted runners cannot reach the UAT CMS.
-    runs-on: [self-hosted, macos-uat]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:
       run:
@@ -65,9 +64,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          # No npm cache: on the self-hosted runner the cache restore timed out (10 min), npm ci takes ~1s.
       - run: npm ci
-      - run: npx playwright install chromium
+      - run: npx playwright install --with-deps chromium
       # Which cases to run: case_ids first (what the user picked in TestPlanIt); without it, the cases
       # of testplanit_run_id (a run started by hand on GitHub). An explicit grep skips this step.
       - name: Resolve cases
